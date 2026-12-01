@@ -15,8 +15,12 @@ response_formatter.py - 回覆格式化模組
 from typing import Optional
 
 
-# 教育用途免責聲明
-DISCLAIMER = "\n\n[資料僅供參考｜FinMind]"
+# 教育用途免責聲明（動態根據資料來源）
+def _get_disclaimer(stock_info: dict) -> str:
+    source = stock_info.get("data_source", "")
+    if "Fugle" in source:
+        return "\n\n[資料僅供參考｜Fugle]"
+    return "\n\n[資料僅供參考｜FinMind]"
 
 
 def _clean_code(code: str) -> str:
@@ -145,7 +149,7 @@ def format_simple_response(stock_info: dict, query_type: str, history: Optional[
         else:
             lines.append("今天持平。")
 
-        return "\n".join(lines) + DISCLAIMER
+        return "\n".join(lines) + _get_disclaimer(stock_info)
 
     elif query_type == "buy_analysis":
         prev_close = stock_info.get("prev_close")
@@ -164,10 +168,10 @@ def format_simple_response(stock_info: dict, query_type: str, history: Optional[
             else:
                 lines.append("目前股價變動不大。")
         lines.append("投資有風險，請謹慎！")
-        return "\n".join(lines) + DISCLAIMER
+        return "\n".join(lines) + _get_disclaimer(stock_info)
 
     else:
-        return f"📈 {name}（{code}）\n股價：{price_str} 元  漲跌：{change_str} {pct_str}" + DISCLAIMER
+        return f"📈 {name}（{code}）\n股價：{price_str} 元  漲跌：{change_str} {pct_str}" + _get_disclaimer(stock_info)
 
 
 def _format_with_history(stock_info: dict, history: dict, rsi_data: Optional[dict] = None) -> str:
@@ -213,7 +217,7 @@ def _format_with_history(stock_info: dict, history: dict, rsi_data: Optional[dic
             lines.append(rsi_data.get("description", ""))
 
     lines.append("投資有風險，請謹慎！")
-    return "\n".join(lines) + DISCLAIMER
+    return "\n".join(lines) + _get_disclaimer(stock_info)
 
 
 def generate_elder_friendly_analysis(
