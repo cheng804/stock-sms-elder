@@ -97,61 +97,50 @@ def _get_realtime(stock_code: str) -> dict:
 
 
 def _get_daily(stock_code: str) -> dict:
-    """最近收盤價（優先 Fugle，fallback FinMind）"""
-    # 先試 Fugle historical candles
+    """最近收盤價（優先 Fugle intraday/quote，fallback FinMind）"""
     if FUGLE_API_KEY:
         try:
-            end_date   = datetime.now().strftime('%Y-%m-%d')
-            start_date = (datetime.now() - timedelta(days=14)).strftime('%Y-%m-%d')
-            url  = f"{FUGLE_CANDLES_API}/{stock_code}"
-            resp = requests.get(url, headers=_fugle_headers(),
-                                params={"from": start_date, "to": end_date, "fields": "open,high,low,close,volume"},
-                                timeout=10)
+            url  = f"{FUGLE_QUOTE_API}/{stock_code}"
+            resp = requests.get(url, headers=_fugle_headers(), timeout=10)
             resp.raise_for_status()
             d = resp.json()
-            candles = d.get("candles") or []
 
-            if candles:
-                candles = sorted(candles, key=lambda x: x["date"])
-                last    = candles[-1]
-                last_date  = last["date"][:10]
-                is_today   = (last_date == datetime.now().strftime('%Y-%m-%d'))
-                price      = round(float(last["close"]), 2)
-                open_p     = round(float(last.get("open") or 0), 2)
-                high       = round(float(last.get("high") or 0), 2)
-                low        = round(float(last.get("low")  or 0), 2)
-                volume     = int(last.get("volume") or 0)
+            price      = round(float(d.get("closePrice") or d.get("lastPrice") or 0), 2)
+            open_p     = round(float(d.get("openPrice")  or 0), 2)
+            high       = round(float(d.get("highPrice")  or 0), 2)
+            low        = round(float(d.get("lowPrice")   or 0), 2)
+            prev_close = round(float(d.get("previousClose") or d.get("referencePrice") or 0), 2)
+            volume     = int((d.get("total") or {}).get("tradeVolume") or 0)
+            last_date  = (d.get("date") or datetime.now().strftime('%Y-%m-%d'))[:10]
+            is_today   = (last_date == datetime.now(pytz.timezone("Asia/Taipei")).strftime('%Y-%m-%d'))
+            change     = round(price - prev_close, 2) if price and prev_close else None
+            change_pct = round(change / prev_close * 100, 2) if change and prev_close else None
 
-                if len(candles) >= 2:
-                    prev_close = round(float(candles[-2]["close"]), 2)
-                    change     = round(price - prev_close, 2)
-                    change_pct = round(change / prev_close * 100, 2) if prev_close else None
-                else:
-                    prev_close = change = change_pct = None
+            if price == 0:
+                raise ValueError("Fugle 收盤價為 0")
 
-                return {
-                    "success": True,
-                    "code": stock_code,
-                    "name": get_stock_name(stock_code) or stock_code,
-                    "price": price,
-                    "change": change,
-                    "change_percent": change_pct,
-                    "volume": volume,
-                    "open": open_p,
-                    "high": high,
-                    "low": low,
-                    "prev_close": prev_close,
-                    "market_cap": None,
-                    "last_trade_date": last_date,
-                    "is_today": is_today,
-                    "is_realtime": False,
-                    "data_source": "Fugle（收盤）",
-                    "disclaimer": "資料僅供參考，非投資建議 | 資料來源：Fugle"
-                }
+            return {
+                "success": True,
+                "code": stock_code,
+                "name": get_stock_name(stock_code) or d.get("name", stock_code),
+                "price": price,
+                "change": change,
+                "change_percent": change_pct,
+                "volume": volume,
+                "open": open_p,
+                "high": high,
+                "low": low,
+                "prev_close": prev_close,
+                "market_cap": None,
+                "last_trade_date": last_date,
+                "is_today": is_today,
+                "is_realtime": False,
+                "data_source": "Fugle（收盤）",
+                "disclaimer": "資料僅供參考，非投資建議 | 資料來源：Fugle"
+            }
         except Exception as e:
-            logger.warning(f"[Fugle] 歷史資料失敗，改用 FinMind: {e}")
+            logger.warning(f"[Fugle] 收盤價失敗，改用 FinMind: {e}")
 
-    # Fallback：FinMind
     return _get_daily_finmind(stock_code)
 
 
@@ -224,16 +213,54 @@ def _get_daily_finmind(stock_code: str) -> dict:
 
 
 def get_stock_info(stock_code: str) -> dict:
-    """取得股票資訊：盤中有 Token → 即時；其餘 → 收盤價"""
+    """取得股票資訊：統一用 Fugle intraday/quote，fallback FinMind"""
     stock_code = stock_code.replace('.TW', '').replace('.TWO', '').strip()
 
-    if FUGLE_API_KEY and _is_trading_hours():
-        result = _get_realtime(stock_code)
-        if result.get("success"):
-            return result
-        logger.warning(f"[Fugle] 即時報價失敗，改用收盤價: {result.get('error')}")
+    if FUGLE_API_KEY:
+        try:
+            url  = f"{FUGLE_QUOTE_API}/{stock_code}"
+            resp = requests.get(url, headers=_fugle_headers(), timeout=10)
+            resp.raise_for_status()
+            d = resp.json()
 
-    return _get_daily(stock_code)
+            is_close   = d.get("isClose", False)
+            price      = round(float(d.get("closePrice") or d.get("lastPrice") or 0), 2)
+            open_p     = round(float(d.get("openPrice")  or 0), 2)
+            high       = round(float(d.get("highPrice")  or 0), 2)
+            low        = round(float(d.get("lowPrice")   or 0), 2)
+            prev_close = round(float(d.get("previousClose") or d.get("referencePrice") or 0), 2)
+            volume     = int((d.get("total") or {}).get("tradeVolume") or 0)
+            last_date  = (d.get("date") or datetime.now().strftime('%Y-%m-%d'))[:10]
+            is_today   = (last_date == datetime.now(pytz.timezone("Asia/Taipei")).strftime('%Y-%m-%d'))
+            change     = round(price - prev_close, 2) if price and prev_close else None
+            change_pct = round(change / prev_close * 100, 2) if change and prev_close else None
+
+            if price == 0:
+                raise ValueError("價格為 0")
+
+            return {
+                "success": True,
+                "code": stock_code,
+                "name": get_stock_name(stock_code) or d.get("name", stock_code),
+                "price": price,
+                "change": change,
+                "change_percent": change_pct,
+                "volume": volume,
+                "open": open_p,
+                "high": high,
+                "low": low,
+                "prev_close": prev_close,
+                "market_cap": None,
+                "last_trade_date": last_date,
+                "is_today": is_today,
+                "is_realtime": not is_close,
+                "data_source": "Fugle（收盤）" if is_close else "Fugle（即時）",
+                "disclaimer": "資料僅供參考，非投資建議 | 資料來源：Fugle"
+            }
+        except Exception as e:
+            logger.warning(f"[Fugle] 失敗，改用 FinMind: {e}")
+
+    return _get_daily_finmind(stock_code)
 
 
 def get_stock_history(stock_code: str, days: int = 30) -> dict:
