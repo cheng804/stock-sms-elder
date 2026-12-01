@@ -687,6 +687,18 @@ async def health_check():
     return JSONResponse({"status": "ok", "service": "stock-sms-elder"})
 
 
+@app.get("/debug/snapshot/{stock_code}")
+async def debug_snapshot(stock_code: str):
+    """開發用：查看 FinMind snapshot 原始回傳欄位"""
+    import requests as req
+    from app.config import FINMIND_TOKEN
+    params = {"data_id": stock_code}
+    if FINMIND_TOKEN:
+        params["token"] = FINMIND_TOKEN
+    resp = req.get("https://api.finmindtrade.com/api/v4/taiwan_stock_tick_snapshot", params=params, timeout=10)
+    return resp.json()
+
+
 @app.get("/api/stats")
 async def get_stats():
     """
