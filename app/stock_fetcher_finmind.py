@@ -27,6 +27,7 @@ logger = logging.getLogger(__name__)
 
 FINMIND_API       = "https://api.finmindtrade.com/api/v4/data"
 FUGLE_QUOTE_API   = "https://api.fugle.tw/marketdata/v1.0/stock/intraday/quote"
+FUGLE_CANDLES_API = "https://api.fugle.tw/marketdata/v1.0/stock/historical/candles"
 
 
 def _base_params() -> dict:
@@ -47,13 +48,17 @@ def _is_trading_hours() -> bool:
     return datetime.strptime("09:00", "%H:%M").time() <= t <= datetime.strptime("13:30", "%H:%M").time()
 
 
+def _fugle_headers() -> dict:
+    return {"X-API-KEY": FUGLE_API_KEY} if FUGLE_API_KEY else {}
+
+
 def _get_realtime(stock_code: str) -> dict:
-    """盤中即時報價（使用 Fugle MarketData API）"""
+    """盤中即時報價（Fugle intraday quote）"""
     if not FUGLE_API_KEY:
         return {"success": False, "error": "未設定 FUGLE_API_KEY"}
     try:
         url  = f"{FUGLE_QUOTE_API}/{stock_code}"
-        resp = requests.get(url, headers={"X-API-KEY": FUGLE_API_KEY}, timeout=10)
+        resp = requests.get(url, headers=_fugle_headers(), timeout=10)
         resp.raise_for_status()
         d = resp.json()
 
@@ -92,7 +97,66 @@ def _get_realtime(stock_code: str) -> dict:
 
 
 def _get_daily(stock_code: str) -> dict:
-    """最近收盤價"""
+    """最近收盤價（優先 Fugle，fallback FinMind）"""
+    # 先試 Fugle historical candles
+    if FUGLE_API_KEY:
+        try:
+            end_date   = datetime.now().strftime('%Y-%m-%d')
+            start_date = (datetime.now() - timedelta(days=14)).strftime('%Y-%m-%d')
+            url  = f"{FUGLE_CANDLES_API}/{stock_code}"
+            resp = requests.get(url, headers=_fugle_headers(),
+                                params={"from": start_date, "to": end_date, "fields": "open,high,low,close,volume"},
+                                timeout=10)
+            resp.raise_for_status()
+            d = resp.json()
+            candles = d.get("candles") or []
+
+            if candles:
+                candles = sorted(candles, key=lambda x: x["date"])
+                last    = candles[-1]
+                last_date  = last["date"][:10]
+                is_today   = (last_date == datetime.now().strftime('%Y-%m-%d'))
+                price      = round(float(last["close"]), 2)
+                open_p     = round(float(last.get("open") or 0), 2)
+                high       = round(float(last.get("high") or 0), 2)
+                low        = round(float(last.get("low")  or 0), 2)
+                volume     = int(last.get("volume") or 0)
+
+                if len(candles) >= 2:
+                    prev_close = round(float(candles[-2]["close"]), 2)
+                    change     = round(price - prev_close, 2)
+                    change_pct = round(change / prev_close * 100, 2) if prev_close else None
+                else:
+                    prev_close = change = change_pct = None
+
+                return {
+                    "success": True,
+                    "code": stock_code,
+                    "name": get_stock_name(stock_code) or stock_code,
+                    "price": price,
+                    "change": change,
+                    "change_percent": change_pct,
+                    "volume": volume,
+                    "open": open_p,
+                    "high": high,
+                    "low": low,
+                    "prev_close": prev_close,
+                    "market_cap": None,
+                    "last_trade_date": last_date,
+                    "is_today": is_today,
+                    "is_realtime": False,
+                    "data_source": "Fugle（收盤）",
+                    "disclaimer": "資料僅供參考，非投資建議 | 資料來源：Fugle"
+                }
+        except Exception as e:
+            logger.warning(f"[Fugle] 歷史資料失敗，改用 FinMind: {e}")
+
+    # Fallback：FinMind
+    return _get_daily_finmind(stock_code)
+
+
+def _get_daily_finmind(stock_code: str) -> dict:
+    """收盤價 fallback（FinMind）"""
     try:
         end_date   = datetime.now().strftime('%Y-%m-%d')
         start_date = (datetime.now() - timedelta(days=10)).strftime('%Y-%m-%d')
@@ -121,17 +185,16 @@ def _get_daily(stock_code: str) -> dict:
         last_row   = df.iloc[-1]
         last_date  = last_row["date"][:10]
         is_today   = (last_date == datetime.now().strftime('%Y-%m-%d'))
-
         price      = round(float(last_row["close"]), 2)
-        open_price = round(float(last_row.get("open") or 0), 2)
-        high       = round(float(last_row.get("max") or 0), 2)
-        low        = round(float(last_row.get("min") or 0), 2)
+        open_p     = round(float(last_row.get("open") or 0), 2)
+        high       = round(float(last_row.get("max")  or 0), 2)
+        low        = round(float(last_row.get("min")  or 0), 2)
         volume     = int(last_row.get("Trading_Volume") or 0)
 
         if len(df) >= 2:
-            prev_close  = round(float(df.iloc[-2]["close"]), 2)
-            change      = round(price - prev_close, 2)
-            change_pct  = round(change / prev_close * 100, 2) if prev_close else None
+            prev_close = round(float(df.iloc[-2]["close"]), 2)
+            change     = round(price - prev_close, 2)
+            change_pct = round(change / prev_close * 100, 2) if prev_close else None
         else:
             prev_close = change = change_pct = None
 
@@ -143,7 +206,7 @@ def _get_daily(stock_code: str) -> dict:
             "change": change,
             "change_percent": change_pct,
             "volume": volume,
-            "open": open_price,
+            "open": open_p,
             "high": high,
             "low": low,
             "prev_close": prev_close,
