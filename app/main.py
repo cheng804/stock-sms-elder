@@ -689,13 +689,11 @@ async def health_check():
 
 @app.get("/debug/snapshot/{stock_code}")
 async def debug_snapshot(stock_code: str):
-    """開發用：查看 FinMind snapshot 原始回傳欄位"""
+    """開發用：查看 Fugle quote 原始回傳欄位"""
     import requests as req
-    from app.config import FINMIND_TOKEN
-    params = {"data_id": stock_code}
-    if FINMIND_TOKEN:
-        params["token"] = FINMIND_TOKEN
-    resp = req.get("https://api.finmindtrade.com/api/v4/taiwan_stock_tick_snapshot", params=params, timeout=10)
+    from app.config import FUGLE_API_KEY
+    url  = f"https://api.fugle.tw/marketdata/v1.0/stock/intraday/quote/{stock_code}"
+    resp = req.get(url, headers={"X-API-KEY": FUGLE_API_KEY}, timeout=10)
     return resp.json()
 
 

@@ -21,12 +21,12 @@ import pandas as pd
 import pytz
 
 from app.stock_name_map import get_stock_name
-from app.config import FINMIND_TOKEN
+from app.config import FINMIND_TOKEN, FUGLE_API_KEY
 
 logger = logging.getLogger(__name__)
 
-FINMIND_API = "https://api.finmindtrade.com/api/v4/data"
-FINMIND_SNAPSHOT_API = "https://api.finmindtrade.com/api/v4/taiwan_stock_tick_snapshot"
+FINMIND_API       = "https://api.finmindtrade.com/api/v4/data"
+FUGLE_QUOTE_API   = "https://api.fugle.tw/marketdata/v1.0/stock/intraday/quote"
 
 
 def _base_params() -> dict:
@@ -48,33 +48,31 @@ def _is_trading_hours() -> bool:
 
 
 def _get_realtime(stock_code: str) -> dict:
-    """盤中即時報價（需 Token）"""
+    """盤中即時報價（使用 Fugle MarketData API）"""
+    if not FUGLE_API_KEY:
+        return {"success": False, "error": "未設定 FUGLE_API_KEY"}
     try:
-        params = {**_base_params(), "data_id": stock_code}
-        resp = requests.get(FINMIND_SNAPSHOT_API, params=params, timeout=10)
+        url  = f"{FUGLE_QUOTE_API}/{stock_code}"
+        resp = requests.get(url, headers={"X-API-KEY": FUGLE_API_KEY}, timeout=10)
         resp.raise_for_status()
-        data = resp.json()
+        d = resp.json()
 
-        if data.get("status") != 200 or not data.get("data"):
-            return {"success": False, "error": data.get("msg", "即時資料為空")}
-
-        row = data["data"][0]
-        price      = round(float(row.get("close") or row.get("price") or 0), 2)
-        open_p     = round(float(row.get("open") or 0), 2)
-        high       = round(float(row.get("high") or 0), 2)
-        low        = round(float(row.get("low") or 0), 2)
-        prev_close = round(float(row.get("yesterday_price") or 0), 2)
-        volume     = int(row.get("total_volume") or 0)
+        price      = round(float(d.get("closePrice") or d.get("lastPrice") or 0), 2)
+        open_p     = round(float(d.get("openPrice")  or 0), 2)
+        high       = round(float(d.get("highPrice")  or 0), 2)
+        low        = round(float(d.get("lowPrice")   or 0), 2)
+        prev_close = round(float(d.get("referencePrice") or 0), 2)
+        volume     = int(d.get("totalVolume") or 0)
         change     = round(price - prev_close, 2) if price and prev_close else None
         change_pct = round(change / prev_close * 100, 2) if change and prev_close else None
 
         if price == 0:
-            return {"success": False, "error": "即時價格為 0"}
+            return {"success": False, "error": "Fugle 即時價格為 0"}
 
         return {
             "success": True,
             "code": stock_code,
-            "name": get_stock_name(stock_code) or stock_code,
+            "name": get_stock_name(stock_code) or d.get("name", stock_code),
             "price": price,
             "change": change,
             "change_percent": change_pct,
@@ -86,8 +84,8 @@ def _get_realtime(stock_code: str) -> dict:
             "market_cap": None,
             "is_today": True,
             "is_realtime": True,
-            "data_source": "FinMind（即時）",
-            "disclaimer": "資料僅供參考，非投資建議 | 資料來源：FinMind"
+            "data_source": "Fugle（即時）",
+            "disclaimer": "資料僅供參考，非投資建議 | 資料來源：Fugle"
         }
     except Exception as e:
         return {"success": False, "error": str(e)}
@@ -166,11 +164,11 @@ def get_stock_info(stock_code: str) -> dict:
     """取得股票資訊：盤中有 Token → 即時；其餘 → 收盤價"""
     stock_code = stock_code.replace('.TW', '').replace('.TWO', '').strip()
 
-    if FINMIND_TOKEN and _is_trading_hours():
+    if FUGLE_API_KEY and _is_trading_hours():
         result = _get_realtime(stock_code)
         if result.get("success"):
             return result
-        logger.warning(f"[FinMind] 即時報價失敗，改用收盤價: {result.get('error')}")
+        logger.warning(f"[Fugle] 即時報價失敗，改用收盤價: {result.get('error')}")
 
     return _get_daily(stock_code)
 

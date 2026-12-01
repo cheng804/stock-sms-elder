@@ -23,6 +23,10 @@ DATA_SOURCE = os.getenv("DATA_SOURCE", "finmind")
 # 填入後：API 額度 300→600/hr，解鎖即時報價
 FINMIND_TOKEN = os.getenv("FINMIND_TOKEN", "")
 
+# Fugle API Key（從 https://developer.fugle.tw 取得）
+# 用於盤中即時報價（免費方案即可）
+FUGLE_API_KEY = os.getenv("FUGLE_API_KEY", "")
+
 # 教育用途標記
 IS_EDUCATIONAL_PROJECT = True
 PROJECT_NAME = "股票 SMS 長輩服務"
