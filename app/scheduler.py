@@ -12,7 +12,14 @@ from typing import Optional
 from apscheduler.schedulers.background import BackgroundScheduler
 from apscheduler.triggers.cron import CronTrigger
 
-logger = logging.getLogger(__name__)
+def _get_fetcher():
+    """根據 DATA_SOURCE 設定回傳對應的 fetcher 模組"""
+    from app.config import DATA_SOURCE
+    if DATA_SOURCE == "finmind":
+        import app.stock_fetcher_finmind as fetcher
+    else:
+        import app.stock_fetcher as fetcher
+    return fetcher
 
 
 # ─────────────────────────────────────────
@@ -26,8 +33,10 @@ def check_macd_signals() -> None:
     每天 08:30 由排程器呼叫一次（與訂閱通知同一時間點）。
     """
     from app.database import get_all_subscriptions, log_query
-    from app.stock_fetcher import get_stock_info, calculate_macd
     from app.sms_client import send_sms
+    fetcher = _get_fetcher()
+    get_stock_info  = fetcher.get_stock_info
+    calculate_macd  = fetcher.calculate_macd
 
     subscriptions = get_all_subscriptions()
     if not subscriptions:
@@ -87,8 +96,9 @@ def check_price_alerts() -> None:
     每天 08:30 由排程器呼叫一次。
     """
     from app.database import get_active_alerts, trigger_alert, log_query
-    from app.stock_fetcher import get_stock_info
     from app.sms_client import send_sms
+    fetcher = _get_fetcher()
+    get_stock_info = fetcher.get_stock_info
 
     alerts = get_active_alerts()
     if not alerts:
@@ -143,9 +153,11 @@ def send_subscription_notifications(notify_time: str) -> None:
     """
     # 延遲 import 避免循環依賴
     from app.database import get_subscriptions_by_time, log_query
-    from app.stock_fetcher import get_stock_info, get_stock_history
     from app.response_formatter import generate_elder_friendly_analysis
     from app.sms_client import send_sms
+    fetcher = _get_fetcher()
+    get_stock_info  = fetcher.get_stock_info
+    get_stock_history = fetcher.get_stock_history
 
     subscriptions = get_subscriptions_by_time(notify_time)
 

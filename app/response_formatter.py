@@ -13,6 +13,7 @@ response_formatter.py - 回覆格式化模組
 """
 
 from typing import Optional
+from datetime import datetime
 
 
 # 教育用途免責聲明（動態根據資料來源）
@@ -26,6 +27,31 @@ def _get_disclaimer(stock_info: dict) -> str:
 def _clean_code(code: str) -> str:
     """移除 .TW / .TWO 後綴"""
     return code.replace(".TWO", "").replace(".TW", "")
+
+
+def _is_just_closed() -> bool:
+    """判斷現在是否為剛收盤的空窗期（13:30–14:00）"""
+    import pytz
+    tw = pytz.timezone("Asia/Taipei")
+    now = datetime.now(tw)
+    if now.weekday() >= 5:
+        return False
+    t = now.time()
+    from datetime import time
+    return time(13, 30) <= t <= time(14, 0)
+
+
+def _get_time_label(stock_info: dict) -> str:
+    """根據是否即時決定時間標籤"""
+    is_realtime = stock_info.get("is_realtime", False)
+    is_today    = stock_info.get("is_today", False)
+    if is_realtime:
+        return "🟢 盤中即時"
+    elif is_today:
+        return "🔵 今日收盤"
+    else:
+        last_date = stock_info.get("last_trade_date", "")
+        return f"⚪ {last_date} 收盤" if last_date else "⚪ 最近收盤"
 
 
 def _format_change_arrow(change: Optional[float]) -> str:
@@ -47,9 +73,17 @@ def _format_change_pct(pct: Optional[float]) -> str:
 
 def format_simple_response(stock_info: dict, query_type: str, history: Optional[dict] = None) -> str:
     """不依賴 AI，直接格式化成簡訊文字。"""
-    if not stock_info.get("success"):
-        error_msg = stock_info.get("error", "查詢失敗")
-        return f"😅 找不到這支股票\n{error_msg}\n\n請確認代號是否正確，例如傳「2330」查台積電。"
+    # 剛收盤空窗期（13:30-14:00），Fugle 資料尚未更新
+    if not stock_info.get("success") or (
+        _is_just_closed() and not stock_info.get("is_realtime") and not stock_info.get("is_today")
+    ):
+        if not stock_info.get("success"):
+            error_msg = stock_info.get("error", "查詢失敗")
+            return f"😅 找不到這支股票\n{error_msg}\n\n請確認代號是否正確，例如傳「2330」查台積電。"
+        # 剛收盤空窗
+        name = stock_info.get("name", stock_info.get("code", ""))
+        code = _clean_code(stock_info.get("code", ""))
+        return f"⏳ {name}（{code}）\n台股剛收盤，資料更新中，\n約 14:00 後再查即可取得今日收盤價。"
 
     name = stock_info.get("name", stock_info.get("code", "未知"))
     code = _clean_code(stock_info.get("code", ""))
@@ -64,9 +98,10 @@ def format_simple_response(stock_info: dict, query_type: str, history: Optional[
     if query_type == "price":
         is_prev = stock_info.get("is_prev_close", False)
         prefix = "昨收" if is_prev else "股價"
+        time_label = _get_time_label(stock_info)
         lines = [
             f"📈 {name}",
-            f"代號：{code}",
+            f"代號：{code}  {time_label}",
             f"{prefix}：{price_str} 元",
         ]
         # 漲跌資訊（無論是否昨日收盤都顯示）
