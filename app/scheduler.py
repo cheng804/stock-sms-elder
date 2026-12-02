@@ -12,6 +12,9 @@ from typing import Optional
 from apscheduler.schedulers.background import BackgroundScheduler
 from apscheduler.triggers.cron import CronTrigger
 
+logger = logging.getLogger(__name__)
+
+
 def _get_fetcher():
     """根據 DATA_SOURCE 設定回傳對應的 fetcher 模組"""
     from app.config import DATA_SOURCE
