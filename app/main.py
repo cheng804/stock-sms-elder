@@ -170,7 +170,11 @@ def _handle_week_report(stock_code: str, phone: str) -> str:
     """
     處理週報告指令：顯示一週（7天）的漲跌幅。
     """
-    from app.stock_fetcher import get_stock_info, get_stock_history
+    from app.config import DATA_SOURCE
+    if DATA_SOURCE == "finmind":
+        from app.stock_fetcher_finmind import get_stock_info, get_stock_history
+    else:
+        from app.stock_fetcher import get_stock_info, get_stock_history
     
     info = get_stock_info(stock_code)
     if not info.get("success"):
@@ -344,8 +348,12 @@ def _handle_set_alert(phone: str, stock_code: Optional[str],
         return "😅 請告訴我要監控的股票代號，例如：警報 2330 750"
     if target_price is None:
         return "😅 請告訴我目標價格，例如：警報 2330 750"
-    from app.stock_fetcher import _normalize_stock_code
-    normalized = _normalize_stock_code(stock_code)
+    stock_code = stock_code.strip().upper()
+    import re
+    if re.match(r"^\d{4,6}[A-Z]?$", stock_code):
+        normalized = f"{stock_code}.TW"
+    else:
+        normalized = stock_code
     clean = stock_code.replace(".TWO", "").replace(".TW", "")
     add_alert(phone, normalized, target_price, direction)
     dir_text = f"突破 {target_price:.0f}" if direction == "above" else f"跌破 {target_price:.0f}"
@@ -362,8 +370,12 @@ def _handle_remove_alert(phone: str, stock_code: Optional[str]) -> str:
     """取消價格警報"""
     if not stock_code:
         return "😅 請告訴我要取消警報的股票代號，例如：取消警報 2330"
-    from app.stock_fetcher import _normalize_stock_code
-    normalized = _normalize_stock_code(stock_code)
+    stock_code = stock_code.strip().upper()
+    import re
+    if re.match(r"^\d{4,6}[A-Z]?$", stock_code):
+        normalized = f"{stock_code}.TW"
+    else:
+        normalized = stock_code
     success = remove_alert(phone, normalized)
     clean = stock_code.replace(".TWO", "").replace(".TW", "")
     if success:
